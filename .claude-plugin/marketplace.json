@@ -1,0 +1,11 @@
+{
+  "name": "you-know-it",
+  "owner": { "name": "Your name" },
+  "plugins": [
+    {
+      "name": "you-know-it",
+      "source": "./solution",
+      "description": "Project memory that learns, expires, scopes and enforces rules."
+    }
+  ]
+}

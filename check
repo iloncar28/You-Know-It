@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# ./check: checks this repo before you hand it in. Prints PASS / WARN / FAIL per check; fix every FAIL.
+set -euo pipefail
+root="$(cd "$(dirname "$0")" && pwd)"
+
+fails=0 warns=0
+say() {  # say PASS|WARN|FAIL "what" ["detail"] ["how to fix"]
+  case "$1" in FAIL) fails=$((fails + 1)) ;; WARN) warns=$((warns + 1)) ;; esac
+  printf '  %s  %s%s\n' "$1" "$2" "${3:+: $3}"
+  if [ -n "${4:-}" ] && [ "$1" != PASS ]; then printf '        %s\n' "$4"; fi
+}
+# The files you would push: committed, plus new ones git doesn't ignore.
+repo_files() { git -C "$root" ls-files -co --exclude-standard -z; }
+
+check() {
+  cd "$root"
+  echo "Checking $(basename "$root") before you hand it in"
+  echo
+
+  # Your plugin
+  if command -v claude >/dev/null; then
+    if out="$(claude plugin validate solution 2>&1)"; then
+      say PASS "your plugin is valid" "claude plugin validate"
+    else
+      say FAIL "your plugin is valid" "claude plugin validate found errors" "run: claude plugin validate solution"
+      printf '%s\n' "$out" | sed 's/^/        /' | head -20
+    fi
+  else
+    say WARN "your plugin is valid" "Claude Code is not installed, so it was not checked"
+  fi
+  n="$(find solution -type f ! -path 'solution/.claude-plugin/plugin.json' ! -name '.DS_Store' | wc -l | tr -d ' ')"
+  if [ "$n" -gt 0 ]; then
+    say PASS "your plugin has something in it" "$n files besides plugin.json"
+  else
+    say FAIL "your plugin has something in it" "solution/ holds only plugin.json" "build your plugin in solution/"
+  fi
+
+  # README
+  if [ ! -s README.md ]; then
+    say FAIL "README.md" "missing or empty" "what your plugin does, how to install it, what it writes and where"
+  elif grep -q '^# Never say it twice' README.md; then
+    say FAIL "README.md" "still the challenge brief" "replace it with yours: what your plugin does, how to install it, what it writes and where"
+  else
+    say PASS "README.md" "$(wc -l < README.md | tr -d ' ') lines"
+  fi
+
+  # Work log
+  local entries=() loose=0 e
+  if [ -d .worklog ]; then
+    while IFS= read -r e; do [ -s "$e" ] && entries+=("$e"); done < <(
+      find .worklog -maxdepth 1 -type f | grep -E '/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}([0-9]{2})?Z-[^/]+\.md$' | sort)
+  fi
+  if [ ! -d .worklog ]; then
+    say WARN ".worklog/" "missing" "put back .worklog/ and CLAUDE.md as they came in the challenge repo"
+  elif [ "${#entries[@]}" -eq 0 ]; then
+    say WARN ".worklog/" "no entries yet" "start claude from the top of this repo: it adds an entry after each reply"
+  else
+    say PASS ".worklog/" "${#entries[@]} entries"
+    for e in "${entries[@]}"; do git ls-files --error-unmatch -- "$e" >/dev/null 2>&1 || loose=$((loose + 1)); done
+    [ "$loose" -eq 0 ] || say WARN ".worklog/ is committed" "$loose of ${#entries[@]} entries not committed" "commit .worklog/ with the rest of your work"
+  fi
+  # shellcheck disable=SC2016  # the backticks are text in CLAUDE.md
+  grep -qF 'Keep a work log in `.worklog/` as you go.' CLAUDE.md 2>/dev/null ||
+    say WARN "CLAUDE.md keeps the work log instructions" "changed or missing" "put the <work-log> part back as it came in the challenge repo"
+
+  # Secrets, in every file you would push. A matched value is never printed.
+  local secret_files secret_hits
+  secret_files="$(repo_files | tr '\0' '\n' | grep -E '(^|/)(\.env(\..*)?|[^/]*\.pem|[^/]*\.p12|id_(rsa|ed25519|ecdsa)|credentials(\.json)?|\.netrc|\.pypirc)$' | grep -vE '\.env\.(example|sample|template)$' || true)"
+  secret_hits="$(repo_files | xargs -0 grep -IlE \
+    'sk-(ant-)?[A-Za-z0-9_-]{20,}|(ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[a-z][a-z0-9+.-]*://[^/[:space:]:@]+:[^/[:space:]@]+@|[Bb]earer [A-Za-z0-9._~+/-]{20,}' 2>/dev/null || true)"
+  if [ -n "$secret_files$secret_hits" ]; then
+    say FAIL "no secrets" "$(printf '%s\n%s\n' "$secret_files" "$secret_hits" | grep . | sort -u | head -5 | paste -sd ',' - | sed 's/,/, /g')" \
+      "remove the file or the value, and if you committed it, change the key: it stays in git history"
+  else
+    say PASS "no secrets" "$(repo_files | tr -cd '\0' | wc -c | tr -d ' ') files looked at"
+  fi
+
+  # Private details in the work log: your repo may be public.
+  if [ "${#entries[@]}" -gt 0 ]; then
+    local private="" why
+    for e in "${entries[@]}"; do
+      why=""
+      grep -qE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$e" && why="an email address"
+      grep -qE '(^|[[:space:]"'\''`(=])(/Users/|/home/|/mnt/[a-z]/Users/|[A-Za-z]:\\Users\\)[^/\\[:space:]]+' "$e" && why="${why:+$why, }a personal path"
+      [ "${#HOME}" -gt 3 ] && grep -qF "$HOME" "$e" && why="${why:+$why, }your home folder"
+      [ -z "$why" ] || private="${private:+$private; }$(basename "$e") ($why)"
+    done
+    if [ -n "$private" ]; then
+      say WARN ".worklog/ holds nothing private" "$private" "read those entries and replace what you'd rather not share with [removed]"
+    else
+      say PASS ".worklog/ holds nothing private" "${#entries[@]} entries looked at"
+    fi
+  fi
+
+  echo
+  if [ "$fails" -gt 0 ]; then echo "$fails FAIL, $warns WARN: fix every FAIL before you hand in."; exit 1; fi
+  if [ "$warns" -gt 0 ]; then echo "No FAIL, $warns WARN. A WARN doesn't stop you handing in; read it anyway."; else echo "All good."; fi
+}
+
+check

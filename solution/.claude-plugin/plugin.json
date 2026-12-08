@@ -1,0 +1,5 @@
+{
+  "name": "you-know-it",
+  "version": "0.3.0",
+  "description": "Project memory for Claude Code: keeps decisions with who/when/why, ends rules by themselves, applies them only where they belong, learns from failures, keeps CLAUDE.md clean, and blocks rules that keep being broken."
+}

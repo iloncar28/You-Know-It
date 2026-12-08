@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# try-plugin: an example of how to try your plugin, the way someone who installs it would get it.
+#
+# This is a helper, not a rule. You don't have to use it, and it isn't the only way to run your plugin.
+# It's one command, shown here so you can see what it does and change it or write your own. Other ways work too:
+#   - plain `claude --plugin-dir /full/path/to/solution` in any project (your own setup then comes along);
+#   - installing it from your repo's marketplace: /plugin marketplace add <path or owner/repo>, then /plugin install;
+#   - your own scripts, a container, a separate machine, `claude plugin eval`: whatever helps you test it.
+#
+# It's not for building your plugin either: for that, run plain `claude` in this repo, the way you always work.
+#
+# Usage:
+#   ./try-plugin ~/some-project              start Claude in that project, with only your plugin
+#   ./try-plugin ~/some-project --resume     any claude option works after the folder
+#
+# Which project? Any you like: one of your own, or a public repo you clone. We don't ship one. Pick something
+# with real code and a few habits worth remembering, and work in it the way you would on a normal day: that's
+# where your plugin should earn its place. Keep client code out of anything you share (your video included).
+# Not this repo: it holds your plugin's code, so trying the plugin here would mix building it with using it.
+#
+# What it does: starts Claude in another project with your plugin loaded and your own setup left out, close to
+# how we run your plugin in the final round. Your own setup can make a plugin look better than it is: a rule
+# already in your personal CLAUDE.md passes without your plugin doing anything.
+#   Loaded:   your plugin in solution/, and the project's own CLAUDE.md and .claude/ settings.
+#   Left out: your own CLAUDE.md, settings, hooks, plugins, skills, MCP servers, claude.ai connectors, and
+#             Claude's own auto memory.
+#
+# The same by hand, from the project's folder:
+#   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
+#     claude --setting-sources project,local --plugin-dir /full/path/to/this-repo/solution
+set -euo pipefail
+repo="$(cd "$(dirname "$0")" && pwd)"
+
+# It needs a project to try your plugin on: one of your own, or a public repo you clone.
+if [ $# -lt 1 ] || [ ! -d "$1" ]; then
+  echo "Usage: ./try-plugin <project folder> [claude options]"
+  echo "Starts Claude in that project with only your plugin loaded, to try it."
+  echo "To build your plugin, run plain \`claude\` in this repo."
+  exit 2
+fi
+project="$(cd "$1" && pwd)"
+shift
+
+# Not this repo: here you build the plugin, so trying it here would mix the two.
+case "$project/" in "$repo"/*)
+  echo "This is the repo you build your plugin in. Build it with plain \`claude\` here."
+  echo "To try your plugin, point try-plugin at another project: ./try-plugin ~/some-project"
+  exit 2 ;;
+esac
+command -v claude >/dev/null || { echo "Claude Code is not installed: https://code.claude.com/docs/en/setup"; exit 1; }
+
+echo "Trying your plugin on $project"
+echo "Only your plugin is loaded, none of your own setup."
+echo
+cd "$project"
+
+# Plugins of your own loaded through the environment, if you have any.
+unset CLAUDE_CODE_PLUGIN_DIRS
+
+# CLAUDE_CODE_DISABLE_AUTO_MEMORY=1   Claude's own memory off, so only your plugin remembers.
+# ENABLE_CLAUDEAI_MCP_SERVERS=false   your claude.ai connectors off.
+# --setting-sources project,local     which settings Claude reads. There are three sources:
+#                                       user     yours, in ~/.claude: your CLAUDE.md, plugins, skills, hooks,
+#                                                MCP servers                                  -> left out
+#                                       project  the project's .claude/settings.json and its CLAUDE.md -> read
+#                                       local    the project's .claude/settings.local.json and CLAUDE.local.md
+#                                                                                             -> read
+#                                     Why not --setting-sources "" (none at all): that also skips the project's
+#                                     own CLAUDE.md. A plugin that writes what it learned into CLAUDE.md would
+#                                     then never see it in the next session, and look broken when it isn't.
+#                                     What it doesn't stop: a CLAUDE.md in a folder above the project (say
+#                                     ~/CLAUDE.md) still loads, because Claude finds those by walking up the
+#                                     folders, not through settings. Try on a project where that isn't the case.
+# --plugin-dir "<full path>"          your plugin, fully on: hooks, skills, agents, commands, MCP servers.
+#                                     A full path, because with a relative one Claude loads no hooks once it
+#                                     starts in another folder.
+# Not --strict-mcp-config: it would also turn off the MCP servers your plugin brings.
+CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
+ENABLE_CLAUDEAI_MCP_SERVERS=false \
+exec claude --setting-sources project,local --plugin-dir "$repo/solution" "$@"
